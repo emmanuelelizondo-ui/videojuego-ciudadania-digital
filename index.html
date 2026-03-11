@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<!--
+  Videojuego educativo sobre ciudadanía digital para niños.
+  Este archivo HTML autocontenido implementa un juego en 2D usando el
+  elemento Canvas y la Web Audio API sin dependencias externas.
+  El juego enseña la importancia de contraseñas seguras y la privacidad
+  mediante obstáculos y objetos temáticos. La pecesita protagonista
+  debe esquivar peligros y recolectar elementos buenos. Se incluyen
+  efectos de sonido y música generados dinámicamente. Un botón permite
+  silenciar todo el audio. Los textos aparecen en español con emojis.
+  Para reemplazar la pecesita por un PNG real, busque la sección
+  marcada con “TODO: reemplazar la pecesita por imagen” dentro del
+  código de dibujo.
+-->
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Videojuego Ciudadanía Digital</title>
+  <!-- Fuentes Google integradas para un estilo amigable -->
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka+One&family=Nunito:wght@400;700&display=swap" rel="stylesheet">
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      background: #011e3a;
+      font-family: 'Nunito', sans-serif;
+      color: white;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      min-height: 100vh;
+    }
+    /* Contenedor emergente para el juego */
+    #gameContainer {
+      width: 820px;
+      padding: 10px;
+      box-sizing: border-box;
+      background: #012d52;
+      border-radius: 8px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+      position: relative;
+    }
+    canvas {
+      display: block;
+      margin: 0 auto;
+      border-radius: 4px;
+      background: radial-gradient(circle at 50% 50%, #01426a, #012d52 70%);
+    }
+    #hud {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 20px;
+      pointer-events: none;
+    }
+    #muteBtn {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      background: none;
+      border: none;
+      font-size: 24px;
+      color: #fffa;
+      cursor: pointer;
+      transition: transform 0.2s;
+    }
+    #muteBtn:hover {
+      transform: scale(1.2);
+    }
+    #toast {
+      position: absolute;
+      bottom: 15px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0,0,0,0.7);
+      padding: 8px 16px;
+      border-radius: 4px;
+      font-size: 14px;
+      opacity: 0;
+      transition: opacity 0.5s;
+      pointer-events: none;
+    }
+    #toast.show {
+      opacity: 1;
+    }
+    #gameOver {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: rgba(0,0,0,0.8);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      padding: 20px;
+      box-sizing: border-box;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.5s;
+    }
+    #gameOver.show {
+      opacity: 1;
+      pointer-events: all;
+    }
+    #gameOver h1 {
+      font-family: 'Fredoka One', cursive;
+      font-size: 48px;
+      margin: 0 0 16px;
+      color: #ffdd57;
+    }
+    #gameOver p {
+      font-size: 18px;
+      margin: 0 0 24px;
+    }
+    #restartBtn {
+      background: #00bfff;
+      border: none;
+      padding: 10px 20px;
+      border-radius: 4px;
+      font-size: 18px;
+      color: #012d52;
+      cursor: pointer;
+      font-family: 'Fredoka One', cursive;
+    }
+    #restartBtn:hover {
+      background: #0099cc;
+    }
+  </style>
+</head>
+<body>
+  <div id="gameContainer">
+    <canvas id="gameCanvas" width="800" height="480"></canvas>
+    <!-- HUD muestra vidas (corazones) y puntuación (estrellas) -->
+    <div id="hud">
+      <span id="lives"></span>
+      <span id="score"></span>
+    </div>
+    <button id="muteBtn" title="Silenciar/Activar sonido">🔊</button>
+    <!-- Mensaje Toast para tips educativos -->
+    <div id="toast"></div>
+    <!-- Pantalla Game Over -->
+    <div id="gameOver">
+      <h1>Fin del juego 😢</h1>
+      <p id="gameOverText"></p>
+      <button id="restartBtn">Reintentar 🔄</button>
+    </div>
+  </div>
+  <script>
+    (function() {
+      const canvas = document.getElementById('gameCanvas');
+      const ctx = canvas.getContext('2d');
+      const livesEl = document.getElementById('lives');
+      const scoreEl = document.getElementById('score');
+      const toastEl = document.getElementById('toast');
+      const gameOverEl = document.getElementById('gameOver');
+      const gameOverText = document.getElementById('gameOverText');
+      const restartBtn = document.getElementById('restartBtn');
+      const muteBtn = document.getElementById('muteBtn');
+
+      // Audio context y nodos
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      const audioCtx = new AudioContext();
+      const masterGain = audioCtx.createGain();
+      masterGain.gain.value = 0.3;
+      masterGain.connect(audioCtx.destination);
+      let isMuted = false;
+
+      // Generar música de fondo: bajo pulsante + arpegio simple
+      const bassFrequencies = [55, 55, 55, 55]; // La nota A1 repetida
+      const melodyFrequencies = [440, 554.37, 659.25, 880]; // A4, C#5, E5, A5
+      let bassIndex = 0;
+      let melodyIndex = 0;
+      function startBackgroundMusic() {
+        // Iniciar si no está corriendo
+        if (bgInterval) return;
+        scheduleBass();
+        scheduleMelody();
+      }
+      function scheduleBass() {
+        bassInterval = setInterval(() => {
+          playNote(bassFrequencies[bassIndex], 0.5, 0.4);
+          bassIndex = (bassIndex + 1) % bassFrequencies.length;
+        }, 800);
+      }
+      function scheduleMelody() {
+        melodyInterval = setInterval(() => {
+          playNote(melodyFrequencies[melodyIndex], 0.2, 0.2);
+          melodyIndex = (melodyIndex + 1) % melodyFrequencies.length;
+        }, 400);
+      }
+      function playNote(freq, duration, volume) {
+        if (isMuted) return;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.frequency.value = freq;
+        osc.type = 'sine';
+        gain.gain.setValueAtTime(volume, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+        osc.connect(gain).connect(masterGain);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+      }
+      // Efectos de sonido
+      function playEffect(type) {
+        if (isMuted) return;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        let freq;
+        switch(type) {
+          case 'hit': freq = 200; break;
+          case 'collect': freq = 600; break;
+          case 'gameover': freq = 120; break;
+          case 'bounce': freq = 300; break;
+          default: freq = 400;
+        }
+        osc.type = 'triangle';
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.5, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.3);
+        osc.connect(gain).connect(masterGain);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.3);
+      }
+
+      // Variables de juego
+      let player;
+      let obstacles = [];
+      let goodies = [];
+      let lastSpawn = 0;
+      let spawnInterval = 2000; // milisegundos
+      let gameSpeed = 2;
+      let score = 0;
+      let lives = 5;
+      let invincible = false;
+      let invTimer = 0;
+      let gameOver = false;
+      let bassInterval, melodyInterval;
+      let bgInterval;
+
+      class Entity {
+        constructor(x, y, w, h, speed, type) {
+          this.x = x;
+          this.y = y;
+          this.w = w;
+          this.h = h;
+          this.speed = speed;
+          this.type = type; // 'bad' or 'good'
+        }
+        update(delta) {
+          this.x -= (gameSpeed + this.speed) * delta;
+        }
+        draw() {
+          ctx.save();
+          if (this.type === 'bad') {
+            // Dibujar rectángulo rojo con emoji
+            ctx.fillStyle = '#8b0000';
+            ctx.fillRect(this.x, this.y, this.w, this.h);
+            ctx.fillStyle = '#fff';
+            ctx.font = '20px Fredoka One';
+            const emoji = this.h > 40 ? '🕵️' : this.h > 30 ? '👾' : '🔓';
+            ctx.fillText(emoji, this.x + this.w/4, this.y + this.h*0.7);
+          } else {
+            // Elementos buenos: escudo, candado, estrella
+            ctx.fillStyle = '#228b22';
+            ctx.fillRect(this.x, this.y, this.w, this.h);
+            ctx.fillStyle = '#fff';
+            ctx.font = '20px Fredoka One';
+            const emoji = this.h > 40 ? '⭐' : this.h > 30 ? '🛡️' : '🔒';
+            ctx.fillText(emoji, this.x + this.w/4, this.y + this.h*0.7);
+          }
+          ctx.restore();
+        }
+      }
+
+      class Player {
+        constructor() {
+          this.x = 80;
+          this.y = canvas.height / 2;
+          this.w = 40;
+          this.h = 30;
+          this.speedY = 0;
+        }
+        update(delta) {
+          this.y += this.speedY * delta;
+          // Limitar a canvas, considerar estalactitas/estalagmitas de 40px
+          const topLimit = 40;
+          const bottomLimit = canvas.height - 40 - this.h;
+          if (this.y < topLimit) {
+            this.y = topLimit;
+            this.speedY = 0;
+            playEffect('bounce');
+          } else if (this.y > bottomLimit) {
+            this.y = bottomLimit;
+            this.speedY = 0;
+            playEffect('bounce');
+          }
+        }
+        draw() {
+          ctx.save();
+          if (invincible) {
+            // Parpadeo durante invencibilidad
+            if (Math.floor(Date.now()/100) % 2 === 0) {
+              ctx.globalAlpha = 0.3;
+            }
+          }
+          ctx.fillStyle = '#00bfff';
+          ctx.beginPath();
+          // TODO: reemplazar la pecesita por imagen; actualmente es forma simple
+          ctx.ellipse(this.x + this.w/2, this.y + this.h/2, this.w/2, this.h/2, 0, 0, Math.PI * 2);
+          ctx.fill();
+          // ojo
+          ctx.fillStyle = '#fff';
+          ctx.beginPath();
+          ctx.arc(this.x + this.w*0.7, this.y + this.h*0.3, 3, 0, Math.PI*2);
+          ctx.fill();
+          ctx.fillStyle = '#000';
+          ctx.beginPath();
+          ctx.arc(this.x + this.w*0.7, this.y + this.h*0.3, 1.5, 0, Math.PI*2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      function resetGame() {
+        obstacles = [];
+        goodies = [];
+        lastSpawn = 0;
+        spawnInterval = 2000;
+        gameSpeed = 2;
+        score = 0;
+        lives = 5;
+        invincible = false;
+        invTimer = 0;
+        bassIndex = 0;
+        melodyIndex = 0;
+        if (bassInterval) clearInterval(bassInterval);
+        if (melodyInterval) clearInterval(melodyInterval);
+        startBackgroundMusic();
+        player = new Player();
+        updateHUD();
+        gameOver = false;
+        gameOverEl.classList.remove('show');
+        // Empezar ciclo
+        lastFrameTime = performance.now();
+        requestAnimationFrame(gameLoop);
+      }
+
+      function updateHUD() {
+        livesEl.innerHTML = '❤️'.repeat(lives);
+        scoreEl.innerHTML = '⭐ ' + score;
+      }
+
+      function showToast(message) {
+        toastEl.textContent = message;
+        toastEl.classList.add('show');
+        setTimeout(() => toastEl.classList.remove('show'), 3500);
+      }
+
+      function showGameOver() {
+        gameOver = true;
+        gameOverText.innerHTML = obtenerConsejoFinal();
+        gameOverEl.classList.add('show');
+        playEffect('gameover');
+      }
+
+      function obtenerConsejoFinal() {
+        // Mensaje educativo al terminar
+        return 'Recuerda: utiliza contraseñas largas con letras, números y símbolos.\nNunca compartas información personal con desconocidos. 👩‍💻🔒';
+      }
+
+      function spawnEntity() {
+        // Alternar entre obstáculo malo y bueno con probabilidad
+        const isGood = Math.random() < 0.3;
+        const size = 30 + Math.random() * 30;
+        const y = 40 + Math.random() * (canvas.height - 80 - size);
+        const speed = Math.random() * 1.5 + 0.5;
+        const entity = new Entity(canvas.width + size, y, size, size, speed, isGood ? 'good' : 'bad');
+        if (isGood) goodies.push(entity); else obstacles.push(entity);
+      }
+
+      // Consejos para toasts aleatorios durante el juego
+      const consejos = [
+        'Usa contraseñas únicas y difíciles de adivinar 🧩',
+        'Activa la verificación en dos pasos siempre que puedas ✅',
+        'No compartas tu contraseña con nadie 🙊',
+        'Cambia tus contraseñas regularmente 🔄',
+        'No uses la misma contraseña en todos los sitios 🌐',
+        'Desconfía de correos sospechosos y enlaces extraños ✉️',
+      ];
+      let nextToastTime = 5000;
+
+      let lastFrameTime = performance.now();
+      function gameLoop(now) {
+        if (gameOver) return;
+        const delta = (now - lastFrameTime) / 16.666; // aproximar a factor de 60fps
+        lastFrameTime = now;
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        drawBackground();
+        // Actualizar jugador
+        player.update(delta);
+        player.draw();
+        // Actualizar entidades
+        obstacles.forEach(o => o.update(delta));
+        goodies.forEach(g => g.update(delta));
+        // Dibujar estalactitas y estalagmitas
+        drawStalactitas();
+        drawStalagmitas();
+        // Dibujar entidades
+        obstacles.forEach(o => o.draw());
+        goodies.forEach(g => g.draw());
+        // Colisiones
+        detectarColisiones();
+        // Eliminar fuera de pantalla
+        obstacles = obstacles.filter(o => o.x + o.w > -20);
+        goodies = goodies.filter(g => g.x + g.w > -20);
+        // Spawnear
+        if (now > lastSpawn + spawnInterval) {
+          spawnEntity();
+          lastSpawn = now;
+          // Ajustar spawn interval para mayor dificultad
+          if (spawnInterval > 700) spawnInterval -= 20;
+          gameSpeed += 0.05;
+        }
+        // Mostrar toasts periódicos
+        if (now > nextToastTime) {
+          const consejo = consejos[Math.floor(Math.random() * consejos.length)];
+          showToast(consejo);
+          nextToastTime = now + 15000 + Math.random()*5000;
+        }
+        // Invencibilidad
+        if (invincible && now > invTimer) {
+          invincible = false;
+        }
+        requestAnimationFrame(gameLoop);
+      }
+
+      function drawBackground() {
+        // Burbujas animadas y partículas
+        // Para optimizar, se dibuja un patrón simple
+        const time = Date.now() * 0.002;
+        for (let i=0; i<30; i++) {
+          const x = (i * 120 + time*20) % canvas.width;
+          const y = (i * 60 + time*15) % canvas.height;
+          ctx.fillStyle = 'rgba(255,255,255,0.05)';
+          ctx.beginPath();
+          ctx.arc(x, y, 8 + Math.sin(time+i)*4, 0, Math.PI*2);
+          ctx.fill();
+        }
+      }
+
+      function drawStalactitas() {
+        ctx.save();
+        ctx.fillStyle = '#01304d';
+        const spikeCount = 20;
+        const spikeWidth = canvas.width / spikeCount;
+        for (let i=0; i<spikeCount; i++) {
+          const x = i * spikeWidth;
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x + spikeWidth/2, 30 + Math.sin(Date.now()*0.001 + i)*5);
+          ctx.lineTo(x + spikeWidth, 0);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      function drawStalagmitas() {
+        ctx.save();
+        ctx.fillStyle = '#01304d';
+        const spikeCount = 20;
+        const spikeWidth = canvas.width / spikeCount;
+        for (let i=0; i<spikeCount; i++) {
+          const x = i * spikeWidth;
+          ctx.beginPath();
+          ctx.moveTo(x, canvas.height);
+          ctx.lineTo(x + spikeWidth/2, canvas.height - 30 + Math.cos(Date.now()*0.001 + i)*5);
+          ctx.lineTo(x + spikeWidth, canvas.height);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      function detectarColisiones() {
+        // Obstáculos malos
+        for (let i=obstacles.length-1; i>=0; i--) {
+          const o = obstacles[i];
+          if (rectsOverlap(player, o)) {
+            obstacles.splice(i, 1);
+            if (!invincible) {
+              lives--;
+              updateHUD();
+              playEffect('hit');
+              invincible = true;
+              invTimer = Date.now() + 2000; // 2s de invencibilidad
+              if (lives <= 0) {
+                showGameOver();
+                return;
+              }
+            }
+          }
+        }
+        // Elementos buenos
+        for (let i=goodies.length-1; i>=0; i--) {
+          const g = goodies[i];
+          if (rectsOverlap(player, g)) {
+            goodies.splice(i, 1);
+            score += 10;
+            updateHUD();
+            playEffect('collect');
+          }
+        }
+      }
+
+      function rectsOverlap(a, b) {
+        return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+      }
+
+      // Controles
+      const keys = {};
+      document.addEventListener('keydown', (e) => {
+        keys[e.code] = true;
+        if (e.code === 'ArrowUp' || e.code === 'KeyW') {
+          player.speedY = -4;
+        }
+        if (e.code === 'ArrowDown' || e.code === 'KeyS') {
+          player.speedY = 4;
+        }
+        if (e.code === 'Space' && gameOver) {
+          resetGame();
+        }
+      });
+      document.addEventListener('keyup', (e) => {
+        keys[e.code] = false;
+        if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'ArrowDown' || e.code === 'KeyS') {
+          player.speedY = 0;
+        }
+      });
+      // Mute botón
+      muteBtn.addEventListener('click', () => {
+        isMuted = !isMuted;
+        if (isMuted) {
+          masterGain.gain.value = 0;
+          muteBtn.textContent = '🔇';
+        } else {
+          masterGain.gain.value = 0.3;
+          muteBtn.textContent = '🔊';
+        }
+      });
+      // Reiniciar botón
+      restartBtn.addEventListener('click', () => {
+        resetGame();
+      });
+      // Iniciar audio context al primer gesto del usuario
+      window.addEventListener('click', () => {
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+      }, { once: true });
+      // Iniciar juego
+      resetGame();
+    })();
+  </script>
+</body>
+</html>
